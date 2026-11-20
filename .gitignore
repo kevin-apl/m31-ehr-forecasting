@@ -1,0 +1,19 @@
+# Data: raw Synthea release and everything derived from it stays local
+/data/
+
+# Training outputs
+/outputs/
+/checkpoints/
+wandb/
+
+# Secrets
+.env
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+.ipynb_checkpoints/
+
+# OS
+.DS_Store
