@@ -6,6 +6,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DATA_DIR = Path(os.environ.get("EHRFC_DATA_DIR", REPO_ROOT / "data" / "raw"))
 PROCESSED_DIR = REPO_ROOT / "data" / "processed"
+SPLITS_DIR = REPO_ROOT / "data" / "splits"
 
 TRAIN_VAL_DIR = DATA_DIR / "train_val"
 TEST_DIR = DATA_DIR / "test"
