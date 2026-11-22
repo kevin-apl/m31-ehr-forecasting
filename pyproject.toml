@@ -10,6 +10,8 @@ dependencies = [
     "numpy",
     "matplotlib",
     "scikit-learn>=1.9.1",
+    "torch>=2.15.0",
+    "wandb>=0.31.2",
 ]
 
 [dependency-groups]

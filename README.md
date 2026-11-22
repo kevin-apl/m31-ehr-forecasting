@@ -29,6 +29,32 @@ Each folder holds one parquet file per table, `anchors.csv`, `imaging_files.csv`
 before the anchor) and `genomics_files.csv`; train and val also get `labels.csv`, with one 0/1
 column per target condition code.
 
+## Models
+
+Tabular baselines (prevalence, age+sex, logistic regression, gradient boosting) on per-patient counts:
+
+```bash
+uv run python scripts/baseline.py       # writes outputs/baseline/
+```
+
+Decoder-only transformer, pretrained to predict the next event and fine-tuned for the 40 targets:
+
+```bash
+uv run python scripts/train_transformer.py prepare                   # tokenize -> data/processed/timelines/
+uv run python scripts/train_transformer.py pretrain                  # -> checkpoints/pretrain.pt
+uv run python scripts/train_transformer.py finetune --init pretrained  # or --init scratch; --no-year
+```
+
+One token per event (`table:code`), a decile token after each numeric lab, a log-scale gap token at
+each new day, and an age embedding on every token. Each input starts with demographics and the
+distinct conditions diagnosed before its window, and fine-tuning inputs end with an `[ANCHOR]` token
+whose hidden state feeds a 40-way sigmoid head. Pretraining uses the full timelines of train
+patients only; 10% of train is held out as a dev set for early stopping in both stages, so val is
+only scored, as in the baseline. The code picks CUDA, MPS or CPU automatically. Runs log to wandb
+offline by default (`outputs/wandb/`); pass `--wandb online` after `wandb login`, or upload with
+`wandb sync`. Each fine-tuning run writes val metrics and val/test predictions to
+`outputs/transformer/<run>/`; `predictions_test.csv` is in the submission format.
+
 ## Layout
 
 ```
