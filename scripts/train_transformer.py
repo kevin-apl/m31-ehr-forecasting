@@ -21,6 +21,7 @@ import json
 import math
 import os
 import pickle
+import sys
 import time
 
 os.environ.setdefault("PYTORCH_ENABLE_MPS_FALLBACK", "1")
@@ -354,6 +355,7 @@ def finetune(args):
 # --- CLI ------------------------------------------------------------------------------------
 
 def main():
+    sys.stdout.reconfigure(line_buffering=True)  # so redirected logs fill as training runs
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="stage", required=True)
     sub.add_parser("prepare")

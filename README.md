@@ -55,6 +55,12 @@ offline by default (`outputs/wandb/`); pass `--wandb online` after `wandb login`
 `wandb sync`. Each fine-tuning run writes val metrics and val/test predictions to
 `outputs/transformer/<run>/`; `predictions_test.csv` is in the submission format.
 
+To compare models on val, with paired-bootstrap differences against the first one (`a+b` averages runs):
+
+```bash
+uv run python scripts/compare_models.py transformer/pretrained_s0 transformer/scratch_s0 baseline:gbm
+```
+
 ## Layout
 
 ```

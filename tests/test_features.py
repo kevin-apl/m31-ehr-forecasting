@@ -68,3 +68,13 @@ def test_no_label_positive_where_prior_diagnosis():
         prior = features.prior_diagnoses(tables, anchors, codes)
         labels = features.load_labels(s).loc[anchors.index, codes]
         assert not (labels.to_numpy().astype(bool) & prior.to_numpy()).any()
+
+
+def test_paired_bootstrap_is_zero_against_itself_and_signed_against_a_worse_model():
+    rng = np.random.default_rng(0)
+    y = pd.DataFrame(rng.integers(0, 2, (200, 3)), columns=list("abc"))
+    good = y + rng.normal(0, 0.5, y.shape)
+    bad = pd.DataFrame(rng.normal(0, 1, y.shape), columns=y.columns)
+    d = metrics.paired_bootstrap(y, {"good": good, "same": good.copy(), "bad": bad}, reference="good", n=50)
+    assert np.allclose(d.loc["same"], 0)
+    assert d.loc["bad", "d_auroc_lo"] > 0 and d.loc["bad", "d_map_lo"] > 0
