@@ -15,7 +15,7 @@ handles each one. Evidence comes from `scripts/eda.py` (truncation rules), `scri
 | `patients.HEALTHCARE_COVERAGE` | yes | **yes**, encodes lung cancer and stroke | drop |
 | `medications.DISPENSES`, `TOTALCOST` on rows spanning the anchor | yes | **yes** | drop both columns |
 | Train/val DICOM files dated on or after the anchor | yes | no (removed) | filter by study date |
-| Genomics | no (no time axis) | no | usable |
+| Genomics: having a file, and carrying a pathogenic variant | yes, encodes stroke | **yes**, encodes stroke | leave out |
 
 "Leaks in test" means the organisers' truncation did not remove the future from that field, so a
 model using it would score well on the hidden labels for the wrong reason.
@@ -205,7 +205,10 @@ code remain usable.
   (`imaging/manifest.csv`, `leak_safe = no`) but left train/val whole: 45 of 265 train/val files are
   dated on or after the anchor and must be filtered by us.
 - Genomics is static germline data (322 variants per file) with no time axis, so it cannot leak the
-  outcome window.
+  window through dates. It leaks through who has it and what they carry: every carrier of a
+  pathogenic variant in any of the 6 carried genes has a stroke by the end of the record, and 78% of
+  patients with genomics have one against 2.6% without. The pattern holds in the test release
+  (`scripts/eda_genomics.py`, [genomics.md](genomics.md)). Genomics is left out of the models.
 
 ## For the report
 

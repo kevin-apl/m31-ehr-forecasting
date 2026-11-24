@@ -18,7 +18,7 @@ and the medication `DISPENSES`/`TOTALCOST` columns, and filter train/val DICOM f
 
 - Imaging: 293 DICOM files, one per patient with imaging (265 train/val, 28 test).
 - Genomics: 888 files of 322 germline variants each (713 train, 87 val, 88 test), about a quarter
-  of patients.
+  of patients. It encodes stroke and is left out of the models; see [genomics.md](genomics.md).
 
 ## Labels
 
