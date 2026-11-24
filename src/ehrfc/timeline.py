@@ -241,7 +241,7 @@ def assemble(tl: Timeline, start: int, end: int, vocab: Vocab, max_cond: int = 6
     prefix = np.concatenate([[vocab.id("[BOS]")], tl.demo, [vocab.id("[HIST]")], hist, [vocab.id("[TL]")]])
     parts, ages = [prefix, tl.tokens[start:end]], [np.full(len(prefix), NO_AGE), tl.ages[start:end]]
     if anchor:
-        suffix = np.concatenate([tl.anchor if year else tl.anchor[:1], [vocab.id("[ANCHOR]")]])
+        suffix = np.concatenate([tl.anchor if year else np.delete(tl.anchor, 1), [vocab.id("[ANCHOR]")]])
         parts.append(suffix)
         ages.append(np.full(len(suffix), tl.anchor_age))
     return np.concatenate(parts).astype("int64"), np.concatenate(ages).astype("int64"), len(prefix)

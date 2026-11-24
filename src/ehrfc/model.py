@@ -83,6 +83,14 @@ class GPT(nn.Module):
     def classify(self, h: torch.Tensor, lengths: torch.Tensor) -> torch.Tensor:
         return self.cls_head(h[torch.arange(h.shape[0], device=h.device), lengths - 1])
 
+    def grow_vocab(self, vocab_size: int):
+        """Append token embeddings for tokens added after pretraining; existing ids keep their vectors."""
+        old = self.tok.weight.data
+        self.tok = nn.Embedding(vocab_size, old.shape[1]).to(old.device)
+        nn.init.normal_(self.tok.weight, std=0.02)
+        self.tok.weight.data[:len(old)] = old
+        self.cfg.vocab_size = vocab_size
+
     def n_params(self) -> int:
         return sum(p.numel() for p in self.parameters())
 

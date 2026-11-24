@@ -55,6 +55,17 @@ offline by default (`outputs/wandb/`); pass `--wandb online` after `wandb login`
 `wandb sync`. Each fine-tuning run writes val metrics and val/test predictions to
 `outputs/transformer/<run>/`; `predictions_test.csv` is in the submission format.
 
+Fine-tuning options: `--select map` early-stops on dev mAP instead of dev loss; `--body-lr-scale 0.1`
+lowers the learning rate of everything but the classifier head; `--freeze-layers N` freezes the first N
+blocks; `--lm-weight w` keeps a next-event loss on the fine-tuning inputs. Extra training anchors, 1 to 3
+years before each fit patient's own (val and test are still scored only at the official anchor), are a
+separate data package:
+
+```bash
+uv run python scripts/prepare_multianchor.py     # -> data/processed/timelines_multianchor/
+uv run python scripts/train_transformer.py finetune --init pretrained --data timelines_multianchor
+```
+
 To compare models on val, with paired-bootstrap differences against the first one (`a+b` averages runs):
 
 ```bash
