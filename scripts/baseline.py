@@ -5,8 +5,13 @@ trained on the train patients who do not already have it, and predictions for pa
 to 0 (a prior diagnosis rules out a positive label). Hyperparameters are chosen by 3-fold CV on train,
 one setting per model family shared by all conditions; val is only scored, never used for fitting or
 selection. Writes per-condition val metrics and masked test predictions to outputs/baseline/.
+
+`--genomics` adds one 0/1 column per gene carrying a pathogenic variant (ehrfc.genomics; patients without a
+genomics file get 0), fits only logreg and gbm, and writes every output with a `_genomics` suffix
+(`baseline:gbm_genomics` in compare_models.py). Carrier status encodes stroke; see docs/genomics.md.
 """
 
+import argparse
 import time
 
 import numpy as np
@@ -19,7 +24,7 @@ from sklearn.model_selection import StratifiedKFold
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
-from ehrfc import data, features, metrics, paths
+from ehrfc import data, features, genomics, metrics, paths
 
 OUT = paths.REPO_ROOT / "outputs" / "baseline"
 SEED = 0
@@ -94,7 +99,21 @@ def fit_predict(family: str, params: dict, X: pd.DataFrame, Y: pd.DataFrame, pri
     return out
 
 
+def add_genomics(X: dict[str, pd.DataFrame]) -> list[str]:
+    """Append carrier columns for the genes with enough carriers among train patients; returns the genes."""
+    carriers = genomics.pathogenic_carriers(genomics.load())
+    genes = genomics.carried_genes(carriers, X["train"].index)
+    for split, Xs in X.items():
+        c = carriers.reindex(index=Xs.index, columns=genes, fill_value=False).astype(float)
+        X[split] = pd.concat([Xs, c.add_prefix("gene:")], axis=1)
+    return genes
+
+
 def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--genomics", action="store_true", help="add pathogenic-carrier columns per gene")
+    args = parser.parse_args()
+    tag = "_genomics" if args.genomics else ""
     OUT.mkdir(parents=True, exist_ok=True)
     targets = data.load_targets()
     codes = targets["CODE"].tolist()
@@ -107,9 +126,11 @@ def main():
         X[split] = features.build_features(tables[split], anchors[split], vocab)
         prior[split] = features.prior_diagnoses(tables[split], anchors[split], codes)
     Y = {s: features.load_labels(s).loc[anchors[s].index, codes] for s in ("train", "val")}
+    if args.genomics:
+        print(f"genomics carrier columns: {', '.join(add_genomics(X))}")
     print(f"features: {X['train'].shape[1]} columns; train {len(X['train'])}, val {len(X['val'])}, test {len(X['test'])}")
 
-    chosen = {"prevalence": {}, "age_sex": {}}
+    chosen = {} if args.genomics else {"prevalence": {}, "age_sex": {}}  # these two ignore the extra columns
     selection = []
     for family, grid in GRIDS.items():
         for params in grid:
@@ -119,27 +140,27 @@ def main():
             print(f"CV {family} {params}: mAP={score:.4f} ({time.time() - t:.0f}s)")
         best = max((r for r in selection if r["model"] == family), key=lambda r: r["cv_map"])
         chosen[family] = {k: v for k, v in best.items() if k in grid[0]}
-    pd.DataFrame(selection).to_csv(OUT / "cv_selection.csv", index=False)
+    pd.DataFrame(selection).to_csv(OUT / f"cv_selection{tag}.csv", index=False)
 
     per_cond, summary = [], []
     for family, params in chosen.items():
         preds = fit_predict(family, params, X["train"], Y["train"], prior["train"],
                             {"val": (X["val"], prior["val"]), "test": (X["test"], prior["test"])})
         m = metrics.per_condition(Y["val"], preds["val"])
-        per_cond.append(m.assign(model=family))
+        per_cond.append(m.assign(model=family + tag))
         boot = metrics.bootstrap_macro(Y["val"], preds["val"], seed=SEED)
         lo, hi = boot.quantile(0.025), boot.quantile(0.975)
-        summary.append({"model": family, "params": params,
+        summary.append({"model": family + tag, "params": params,
                         "macro_auroc": m["auroc"].mean(), "auroc_lo": lo["macro_auroc"], "auroc_hi": hi["macro_auroc"],
                         "map": m["ap"].mean(), "map_lo": lo["map"], "map_hi": hi["map"]})
         for split in ("val", "test"):
-            preds[split].rename_axis("patient_id").to_csv(OUT / f"predictions_{split}_{family}.csv")
+            preds[split].rename_axis("patient_id").to_csv(OUT / f"predictions_{split}_{family}{tag}.csv")
 
     per_cond = pd.concat(per_cond).rename_axis("CODE").reset_index()
     per_cond = per_cond.merge(targets, on="CODE")
-    per_cond.to_csv(OUT / "val_metrics.csv", index=False)
+    per_cond.to_csv(OUT / f"val_metrics{tag}.csv", index=False)
     summary = pd.DataFrame(summary)
-    summary.to_csv(OUT / "val_summary.csv", index=False)
+    summary.to_csv(OUT / f"val_summary{tag}.csv", index=False)
 
     print("\nval macro metrics (95% patient-bootstrap CI):")
     for r in summary.itertuples():
@@ -147,7 +168,7 @@ def main():
               f"mAP {r.map:.3f} [{r.map_lo:.3f}, {r.map_hi:.3f}]   {r.params}")
     wide = per_cond.pivot(index=["CODE", "DESCRIPTION", "n_pos"], columns="model", values=["auroc", "ap"]).round(3)
     print("\nper condition (val):")
-    print(wide.sort_values(("auroc", "gbm"), ascending=False).to_string())
+    print(wide.sort_values(("auroc", "gbm" + tag), ascending=False).to_string())
     alarm = per_cond[(per_cond["model"] != "prevalence") & (per_cond["auroc"] > 0.95)]
     print(f"\nleakage alarm, val AUROC > 0.95: {len(alarm)} condition-model pairs")
     if len(alarm):

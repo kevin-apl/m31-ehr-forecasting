@@ -82,11 +82,12 @@ def prepare(args):
     print(f"written to {TL_DIR}")
 
 
-def load_prepared(*names: str) -> tuple[timeline.Vocab, list[dict], pd.Index]:
-    vocab = timeline.Vocab.from_dict(json.loads((TL_DIR / "vocab.json").read_text()))
+def load_prepared(*names: str, tl_dir=TL_DIR) -> tuple[timeline.Vocab, list[dict], pd.Index]:
+    """Vocabulary and the named timeline sets of a package; dev patients are always the main package's."""
+    vocab = timeline.Vocab.from_dict(json.loads((tl_dir / "vocab.json").read_text()))
     tls = []
     for name in names:
-        with open(TL_DIR / f"{name}.pkl", "rb") as f:
+        with open(tl_dir / f"{name}.pkl", "rb") as f:
             tls.append(pickle.load(f))
     dev_ids = pd.Index(pd.read_csv(TL_DIR / "dev_ids.csv")["Id"])
     return vocab, tls, dev_ids
@@ -110,11 +111,17 @@ def lm_windows(tls, vocab, max_len, max_cond, rng=None) -> list[tuple]:
 
 
 def anchor_inputs(tl, vocab, max_len, max_cond, year) -> tuple:
-    """The most recent history that fits, followed by the anchor suffix."""
-    budget = max_len - timeline.prefix_len(max_cond) - 3
+    """The most recent history that fits, followed by the anchor suffix.
+
+    The budget reserves 3 suffix tokens, so a shifted anchor's 4-token suffix relies on the slack in prefix_len,
+    which reserves max_cond conditions (no patient has more than 26); the length check guards it."""
+    budget = max_len - timeline.prefix_len(max_cond, len(tl.demo)) - 3
     L = len(tl.tokens)
-    return timeline.assemble(tl, timeline.window_start(tl, max(0, L - budget)), L, vocab, max_cond,
-                             anchor=True, year=year)
+    out = timeline.assemble(tl, timeline.window_start(tl, max(0, L - budget)), L, vocab, max_cond,
+                            anchor=True, year=year)
+    if len(out[0]) > max_len:
+        raise ValueError(f"fine-tuning input of {len(out[0])} tokens exceeds the {max_len}-token context")
+    return out
 
 
 def pad(items, dev) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
@@ -260,13 +267,17 @@ def masked_bce(logits, y, at_risk) -> torch.Tensor:
     return (loss * at_risk).sum() / at_risk.sum().clamp(min=1)
 
 
+def check_extends(pkg, big: timeline.Vocab, vocab: timeline.Vocab):
+    if big.tokens[:len(vocab)] != vocab.tokens:
+        raise ValueError(f"{pkg}/vocab.json does not extend {TL_DIR}/vocab.json")
+
+
 def load_fit_package(name: str, vocab: timeline.Vocab, codes: list[str], dev_ids: pd.Index):
     """Fit examples from another data package (scripts/prepare_multianchor.py): its vocabulary, which must
     extend the main one, and timelines, labels and priors per example."""
     pkg = paths.PROCESSED_DIR / name
     big = timeline.Vocab.from_dict(json.loads((pkg / "vocab.json").read_text()))
-    if big.tokens[:len(vocab)] != vocab.tokens:
-        raise ValueError(f"{pkg}/vocab.json does not extend {TL_DIR}/vocab.json")
+    check_extends(pkg, big, vocab)
     with open(pkg / "fit.pkl", "rb") as f:
         tls = pickle.load(f)
     examples = pd.read_csv(pkg / "fit_examples.csv", index_col="example_id")
@@ -293,8 +304,14 @@ def finetune(args):
             f"{f'_blr{args.body_lr_scale:g}' if args.body_lr_scale != 1 else ''}"
             f"{f'_frz{args.freeze_layers}' if args.freeze_layers else ''}"
             f"{f'_lm{args.lm_weight:g}' if args.lm_weight else ''}_s{args.seed}")
-    if args.data != TL_DIR.name:
+    pkg = paths.PROCESSED_DIR / args.data
+    fit_package = args.data != TL_DIR.name and (pkg / "fit.pkl").exists()
+    if fit_package:  # extra fit examples only (prepare_multianchor.py)
         vocab, fit_tls, fit_ids, fit_labels, fit_prior = load_fit_package(args.data, vocab, codes, dev_ids)
+    elif args.data != TL_DIR.name:  # every split re-encoded (prepare_genomics.py)
+        big, (train_tls, val_tls, test_tls), _ = load_prepared("train", "val", "test", tl_dir=pkg)
+        check_extends(pkg, big, vocab)
+        vocab = big
 
     if args.init == "pretrained":
         ckpt = torch.load(CKPT_DIR / "pretrain.pt", map_location="cpu", weights_only=False)
@@ -326,7 +343,7 @@ def finetune(args):
             if s == "train" else {s: anchors.index}
         for g, ids in groups.items():
             sets[g] = make_set(ids, tls, prior, labels)
-    if args.data != TL_DIR.name:
+    if fit_package:
         sets["fit"] = make_set(fit_ids, fit_tls, fit_prior, fit_labels)
     fit = sets["fit"]
     y_fit = torch.tensor(fit["labels"].to_numpy(), dtype=torch.float32)
@@ -459,8 +476,9 @@ def main():
     ft.add_argument("--select", choices=["loss", "map"], default="loss",
                     help="early-stop on dev loss or on dev macro mAP")
     ft.add_argument("--data", default=TL_DIR.name,
-                    help="data package under data/processed/ for the fit examples, e.g. timelines_multianchor "
-                         "(scripts/prepare_multianchor.py); dev, val and test always come from timelines/")
+                    help="data package under data/processed/: one with fit.pkl adds fit examples and keeps dev, val "
+                         "and test from timelines/ (scripts/prepare_multianchor.py); one with train/val/test.pkl "
+                         "replaces every split (scripts/prepare_genomics.py)")
     ft.add_argument("--body-lr-scale", type=float, default=1.0,
                     help="learning-rate multiplier for everything except the classifier head")
     ft.add_argument("--freeze-layers", type=int, default=0, help="freeze the first N transformer blocks")

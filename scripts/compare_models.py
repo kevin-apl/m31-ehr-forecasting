@@ -7,7 +7,9 @@
 A model is a run folder under outputs/ holding predictions_{val,test}.csv, or `baseline:<family>` for
 outputs/baseline/predictions_{val,test}_<family>.csv. Joining models with `+` averages their predicted
 probabilities (an ensemble of seeds). `--write` saves the first model's val and test predictions to a new
-run folder, which is how an ensemble gets a predictions_test.csv in the submission format.
+run folder, which is how an ensemble gets a predictions_test.csv in the submission format. `--exclude`
+leaves conditions out of the macro metrics, e.g. `--exclude 230690007` (stroke) for models using genomics,
+which encodes it; written predictions always keep every condition.
 """
 
 import argparse
@@ -37,14 +39,20 @@ def main():
     parser.add_argument("models", nargs="+", help="the first one is the reference for paired differences")
     parser.add_argument("--n", type=int, default=1000, help="bootstrap resamples")
     parser.add_argument("--write", help="run folder under outputs/ to save the first model's predictions to")
+    parser.add_argument("--exclude", nargs="+", default=[], metavar="CODE", help="conditions left out of the metrics")
     args = parser.parse_args()
 
     codes = data.load_targets()["CODE"].tolist()
-    y = features.load_labels("val")[codes]
+    unknown = set(args.exclude) - {str(c) for c in codes}
+    if unknown:
+        parser.error(f"not target condition codes: {', '.join(sorted(unknown))}")
+    y = features.load_labels("val")[[c for c in codes if str(c) not in args.exclude]]
     scores = {m: load(m, "val") for m in args.models}
     ref = args.models[0]
 
-    print(f"val, {len(y)} patients; 95% patient-bootstrap CIs over {args.n} resamples")
+    print(f"val, {len(y)} patients, {y.shape[1]} conditions"
+          f"{f' (excluding {', '.join(args.exclude)})' if args.exclude else ''}; "
+          f"95% patient-bootstrap CIs over {args.n} resamples")
     for m, s in scores.items():
         point = metrics.macro(y, s)
         boot = metrics.bootstrap_macro(y, s, n=args.n)

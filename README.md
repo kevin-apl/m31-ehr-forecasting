@@ -66,7 +66,18 @@ uv run python scripts/prepare_multianchor.py     # -> data/processed/timelines_m
 uv run python scripts/train_transformer.py finetune --init pretrained --data timelines_multianchor
 ```
 
-To compare models on val, with paired-bootstrap differences against the first one (`a+b` averages runs):
+Genomics is kept out of the main models because carrying a pathogenic variant encodes stroke (see
+`docs/genomics.md`). To try it anyway, a separate package adds a `gene:<GENE>` token per gene a patient carries a
+pathogenic variant in, to every split, and the baseline gets matching 0/1 columns:
+
+```bash
+uv run python scripts/prepare_genomics.py        # -> data/processed/timelines_genomics/
+uv run python scripts/train_transformer.py finetune --init pretrained --data timelines_genomics
+uv run python scripts/baseline.py --genomics     # -> outputs/baseline/*_genomics.csv
+```
+
+To compare models on val, with paired-bootstrap differences against the first one (`a+b` averages runs;
+`--exclude 230690007` leaves stroke out of the metrics):
 
 ```bash
 uv run python scripts/compare_models.py transformer/pretrained_s0 transformer/scratch_s0 baseline:gbm

@@ -220,9 +220,10 @@ def _table_range(vocab: Vocab, table: str) -> tuple[int, int]:
     return lo, hi
 
 
-def prefix_len(max_cond: int) -> int:
-    """Upper bound on the prefix length: [BOS], demographics, [HIST], conditions, [TL]."""
-    return 3 + len(DEMOGRAPHICS) + max_cond
+def prefix_len(max_cond: int, n_demo: int = len(DEMOGRAPHICS)) -> int:
+    """Upper bound on the prefix length: [BOS], demographics (plus any tokens a data package appends to them,
+    such as genomics), [HIST], conditions, [TL]."""
+    return 3 + n_demo + max_cond
 
 
 def window_start(tl: Timeline, start: int) -> int:

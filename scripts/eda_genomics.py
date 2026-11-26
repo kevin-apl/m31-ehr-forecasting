@@ -12,10 +12,10 @@ from scipy.stats import false_discovery_control, fisher_exact, mannwhitneyu
 from sklearn.metrics import average_precision_score
 
 from ehrfc import data, features, paths
+from ehrfc.genomics import PATHOGENIC, load as load_genomics
 
 pd.set_option("display.width", 200)
 
-PATHOGENIC = ["Pathogenic", "Likely Pathogenic"]
 STROKE, RECTAL_POLYP, COLON_POLYP = "230690007", "713197008", "68496003"
 CARDIOVASCULAR = {"stroke": STROKE, "MI": "22298006", "CHF": "88805009", "CHD": "53741008", "AF": "49436004"}
 COLORECTAL_GENES = ["APC", "MLH1", "MSH2", "MSH6", "PMS2", "MUTYH", "EPCAM", "SMAD4", "BMPR1A", "STK11", "POLE", "POLD1"]
@@ -24,16 +24,6 @@ TRANSFORMER = "+".join(f"transformer/pretrained_map_s{i}" for i in range(5))
 
 def section(title: str) -> None:
     print(f"\n== {title} ==")
-
-
-def load_genomics() -> pd.DataFrame:
-    """One row per variant site and chromosome copy (FS1/FS2), for every patient in the manifest."""
-    manifest = pd.read_csv(paths.GENOMICS_DIR / "manifest.csv")
-    parts = [pd.read_csv(paths.GENOMICS_DIR / r.released_as).assign(patient_id=r.patient_id, split=r.split)
-             for r in manifest.itertuples()]
-    g = pd.concat(parts, ignore_index=True)
-    g["VARIANT"] = g["VARIANT"].astype(bool)
-    return g
 
 
 def panel(g):
