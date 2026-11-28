@@ -1,8 +1,8 @@
 """Decoder-only transformer: next-event pretraining, then multi-label fine-tuning for the 40 targets.
 
     uv run python scripts/train_transformer.py prepare      # tokenize -> data/processed/timelines/
-    uv run python scripts/train_transformer.py pretrain     # -> checkpoints/pretrain.pt
-    uv run python scripts/train_transformer.py finetune --init pretrained   # or --init scratch
+    uv run python scripts/train_transformer.py pretrain     # -> checkpoints/pretrain.pt (--seed k: pretrain_sk.pt)
+    uv run python scripts/train_transformer.py finetune --init pretrained   # or --init scratch; --pretrain-seed k
 
 Run `scripts/build_splits.py` first. Like the baseline, val is only scored: 10% of train patients are
 held out as a dev set for early stopping in both stages, and they are left out of pretraining entirely.
@@ -186,9 +186,15 @@ def init_wandb(args, job, config):
 
 # --- pretrain -------------------------------------------------------------------------------
 
+def pretrain_ckpt(seed: int):
+    """Pretraining checkpoint of one seed; the default seed keeps the original name."""
+    return CKPT_DIR / ("pretrain.pt" if seed == SEED else f"pretrain_s{seed}.pt")
+
+
 def pretrain(args):
-    torch.manual_seed(SEED)
-    rng = np.random.default_rng(SEED)
+    torch.manual_seed(args.seed)  # initial weights and window sampling; the dev split stays fixed by SEED
+    rng = np.random.default_rng(args.seed)
+    ckpt_path = pretrain_ckpt(args.seed)
     vocab, (train_tls, dev_tls), _ = load_prepared("pretrain", "dev_full")
     dev = device()
     cfg = GPTConfig(vocab_size=len(vocab), n_ages=timeline.N_AGES, n_labels=len(data.load_targets()),
@@ -200,7 +206,8 @@ def pretrain(args):
                                 / args.batch_size)
     total = steps_per_epoch * args.epochs
     opt = make_optimizer(model, args.lr, args.weight_decay)
-    run = init_wandb(args, "pretrain", {**vars(args), **cfg.__dict__, "n_params": model.n_params(),
+    run = init_wandb(args, "pretrain", {**vars(args), **cfg.__dict__, "run_name": ckpt_path.stem,
+                                        "n_params": model.n_params(),
                                         "train_patients": len(train_tls), "dev_patients": len(dev_tls),
                                         "device": str(dev)})
     print(f"{model.n_params():,} parameters on {dev}; {steps_per_epoch} steps/epoch; "
@@ -230,14 +237,14 @@ def pretrain(args):
         print(f"epoch {epoch + 1:3d}  train {loss.item():.4f}  dev {dev_loss:.4f}  ({time.time() - t:.0f}s)")
         if dev_loss < best:
             best, bad = dev_loss, 0
-            torch.save({**model.checkpoint(), "epoch": epoch + 1, "dev_loss": dev_loss}, CKPT_DIR / "pretrain.pt")
+            torch.save({**model.checkpoint(), "epoch": epoch + 1, "dev_loss": dev_loss}, ckpt_path)
         else:
             bad += 1
             if bad >= args.patience:
                 break
     run.summary["best_dev_loss"] = best
     run.finish()
-    print(f"best dev loss {best:.4f}; checkpoint {CKPT_DIR / 'pretrain.pt'}")
+    print(f"best dev loss {best:.4f}; checkpoint {ckpt_path}")
 
 
 @torch.no_grad()
@@ -299,11 +306,13 @@ def finetune(args):
     vocab, (train_tls, val_tls, test_tls), dev_ids = load_prepared("train", "val", "test")
     codes = data.load_targets()["CODE"].tolist()
     dev = device()
-    name = (f"{args.init}{'' if args.year else '_noyear'}{'_map' if args.select == 'map' else ''}"
+    name = (f"{args.init}{f'_p{args.pretrain_seed}' if args.init == 'pretrained' and args.pretrain_seed != SEED else ''}"
+            f"{'' if args.year else '_noyear'}{'_map' if args.select == 'map' else ''}"
             f"{'' if args.data == TL_DIR.name else '_' + args.data.removeprefix(TL_DIR.name + '_')}"
             f"{f'_blr{args.body_lr_scale:g}' if args.body_lr_scale != 1 else ''}"
             f"{f'_frz{args.freeze_layers}' if args.freeze_layers else ''}"
-            f"{f'_lm{args.lm_weight:g}' if args.lm_weight else ''}_s{args.seed}")
+            f"{f'_lm{args.lm_weight:g}' if args.lm_weight else ''}"
+            f"{'_allpairs' if args.train_prior else ''}_s{args.seed}")
     pkg = paths.PROCESSED_DIR / args.data
     fit_package = args.data != TL_DIR.name and (pkg / "fit.pkl").exists()
     if fit_package:  # extra fit examples only (prepare_multianchor.py)
@@ -314,7 +323,7 @@ def finetune(args):
         vocab = big
 
     if args.init == "pretrained":
-        ckpt = torch.load(CKPT_DIR / "pretrain.pt", map_location="cpu", weights_only=False)
+        ckpt = torch.load(pretrain_ckpt(args.pretrain_seed), map_location="cpu", weights_only=False)
         model = GPT.from_checkpoint(ckpt)
         print(f"initialised from pretraining epoch {ckpt['epoch']} (dev loss {ckpt['dev_loss']:.4f})")
         if len(vocab) > model.cfg.vocab_size:
@@ -347,7 +356,10 @@ def finetune(args):
         sets["fit"] = make_set(fit_ids, fit_tls, fit_prior, fit_labels)
     fit = sets["fit"]
     y_fit = torch.tensor(fit["labels"].to_numpy(), dtype=torch.float32)
-    risk_fit = torch.tensor(~fit["prior"].to_numpy(), dtype=torch.float32)
+    # --train-prior also fits conditions diagnosed before the anchor, whose label is always 0; dev loss,
+    # early stopping and the zeroed predictions still treat them as not at risk
+    risk_fit = torch.ones_like(y_fit) if args.train_prior else \
+        torch.tensor(~fit["prior"].to_numpy(), dtype=torch.float32)
 
     steps_per_epoch = math.ceil(len(fit["items"]) / args.batch_size)
     total = steps_per_epoch * args.epochs
@@ -468,11 +480,13 @@ def main():
         p.add_argument("--d-model", type=int, default=128)
         p.add_argument("--dropout", type=float, default=0.2)
         p.add_argument("--wandb", choices=["online", "offline", "disabled"], default="offline")
+        p.add_argument("--seed", type=int, default=SEED)
     ft = sub.choices["finetune"]
     ft.add_argument("--init", choices=["pretrained", "scratch"], required=True)
+    ft.add_argument("--pretrain-seed", type=int, default=SEED,
+                    help="start from the checkpoint of this pretraining seed (with --init pretrained)")
     ft.add_argument("--no-year", dest="year", action="store_false",
                     help="leave the anchor's calendar year out of the input (see features.py on anchor_year)")
-    ft.add_argument("--seed", type=int, default=SEED)
     ft.add_argument("--select", choices=["loss", "map"], default="loss",
                     help="early-stop on dev loss or on dev macro mAP")
     ft.add_argument("--data", default=TL_DIR.name,
@@ -484,6 +498,8 @@ def main():
     ft.add_argument("--freeze-layers", type=int, default=0, help="freeze the first N transformer blocks")
     ft.add_argument("--lm-weight", type=float, default=0.0,
                     help="weight of an auxiliary next-event loss on the fine-tuning inputs (0 = off)")
+    ft.add_argument("--train-prior", action="store_true",
+                    help="keep conditions already diagnosed before the anchor (label 0) in the training loss")
     args = parser.parse_args()
     {"prepare": prepare, "pretrain": pretrain, "finetune": finetune}[args.stage](args)
 

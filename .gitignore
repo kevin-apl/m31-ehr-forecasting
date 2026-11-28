@@ -4,6 +4,7 @@
 # Training outputs
 /outputs/
 /checkpoints/
+/hf_release/
 wandb/
 
 # Secrets

@@ -12,12 +12,17 @@ dependencies = [
     "scikit-learn>=1.9.1",
     "torch>=2.15.0",
     "wandb>=0.31.2",
+    "huggingface-hub>=2.5.0",
 ]
 
 [dependency-groups]
 dev = [
     "ipykernel",
+    "onnx>=1.23.2",
+    "onnxscript>=0.7.2",
     "pytest",
+    "torchinfo>=1.8.0",
+    "torchview>=0.2.7",
 ]
 
 [build-system]

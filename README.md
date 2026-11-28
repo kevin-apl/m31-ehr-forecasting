@@ -35,14 +35,15 @@ Tabular baselines (prevalence, age+sex, logistic regression, gradient boosting) 
 
 ```bash
 uv run python scripts/baseline.py       # writes outputs/baseline/
+uv run python scripts/baseline.py --no-year   # without the anchor_year column -> *_noyear.csv
 ```
 
 Decoder-only transformer, pretrained to predict the next event and fine-tuned for the 40 targets:
 
 ```bash
 uv run python scripts/train_transformer.py prepare                   # tokenize -> data/processed/timelines/
-uv run python scripts/train_transformer.py pretrain                  # -> checkpoints/pretrain.pt
-uv run python scripts/train_transformer.py finetune --init pretrained  # or --init scratch; --no-year
+uv run python scripts/train_transformer.py pretrain                  # -> checkpoints/pretrain.pt; --seed k -> pretrain_sk.pt
+uv run python scripts/train_transformer.py finetune --init pretrained  # or --init scratch; --no-year; --pretrain-seed k
 ```
 
 One token per event (`table:code`), a decile token after each numeric lab, a log-scale gap token at
@@ -52,12 +53,13 @@ whose hidden state feeds a 40-way sigmoid head. Pretraining uses the full timeli
 patients only; 10% of train is held out as a dev set for early stopping in both stages, so val is
 only scored, as in the baseline. The code picks CUDA, MPS or CPU automatically. Runs log to wandb
 offline by default (`outputs/wandb/`); pass `--wandb online` after `wandb login`, or upload with
-`wandb sync`. Each fine-tuning run writes val metrics and val/test predictions to
+`bash scripts/sync_wandb.sh`, which logs in if needed and skips runs already uploaded. Each fine-tuning run writes val metrics and val/test predictions to
 `outputs/transformer/<run>/`; `predictions_test.csv` is in the submission format.
 
 Fine-tuning options: `--select map` early-stops on dev mAP instead of dev loss; `--body-lr-scale 0.1`
 lowers the learning rate of everything but the classifier head; `--freeze-layers N` freezes the first N
-blocks; `--lm-weight w` keeps a next-event loss on the fine-tuning inputs. Extra training anchors, 1 to 3
+blocks; `--lm-weight w` keeps a next-event loss on the fine-tuning inputs; `--train-prior` keeps conditions
+already diagnosed before the anchor in the training loss (their predictions are still set to 0). Extra training anchors, 1 to 3
 years before each fit patient's own (val and test are still scored only at the official anchor), are a
 separate data package:
 

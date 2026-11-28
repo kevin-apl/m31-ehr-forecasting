@@ -9,6 +9,9 @@ selection. Writes per-condition val metrics and masked test predictions to outpu
 `--genomics` adds one 0/1 column per gene carrying a pathogenic variant (ehrfc.genomics; patients without a
 genomics file get 0), fits only logreg and gbm, and writes every output with a `_genomics` suffix
 (`baseline:gbm_genomics` in compare_models.py). Carrier status encodes stroke; see docs/genomics.md.
+
+`--no-year` drops the `anchor_year` column (see features.py: it nearly identifies who survives the window),
+fits only logreg and gbm, and adds a `_noyear` suffix, after `_genomics` when both are given.
 """
 
 import argparse
@@ -112,8 +115,9 @@ def add_genomics(X: dict[str, pd.DataFrame]) -> list[str]:
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--genomics", action="store_true", help="add pathogenic-carrier columns per gene")
+    parser.add_argument("--no-year", dest="year", action="store_false", help="leave out the anchor_year column")
     args = parser.parse_args()
-    tag = "_genomics" if args.genomics else ""
+    tag = ("_genomics" if args.genomics else "") + ("" if args.year else "_noyear")
     OUT.mkdir(parents=True, exist_ok=True)
     targets = data.load_targets()
     codes = targets["CODE"].tolist()
@@ -124,13 +128,15 @@ def main():
     vocab = features.fit_vocab(tables["train"])
     for split in ("train", "val", "test"):
         X[split] = features.build_features(tables[split], anchors[split], vocab)
+        if not args.year:
+            X[split] = X[split].drop(columns="anchor_year")
         prior[split] = features.prior_diagnoses(tables[split], anchors[split], codes)
     Y = {s: features.load_labels(s).loc[anchors[s].index, codes] for s in ("train", "val")}
     if args.genomics:
         print(f"genomics carrier columns: {', '.join(add_genomics(X))}")
     print(f"features: {X['train'].shape[1]} columns; train {len(X['train'])}, val {len(X['val'])}, test {len(X['test'])}")
 
-    chosen = {} if args.genomics else {"prevalence": {}, "age_sex": {}}  # these two ignore the extra columns
+    chosen = {} if tag else {"prevalence": {}, "age_sex": {}}  # these two ignore the changed columns
     selection = []
     for family, grid in GRIDS.items():
         for params in grid:
